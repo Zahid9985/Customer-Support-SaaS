@@ -1,0 +1,387 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  DISABLED
+}
+
+enum MemberRole {
+  ORG_ADMIN
+  SUPPORT_AGENT
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum ConversationStatus {
+  OPEN
+  ESCALATED
+  RESOLVED
+  CLOSED
+}
+
+enum SenderType {
+  CUSTOMER
+  ASSISTANT
+  AGENT
+  SYSTEM
+}
+
+enum TicketStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum DocumentStatus {
+  PENDING
+  PROCESSING
+  INDEXED
+  FAILED
+}
+
+enum AiActionStatus {
+  PENDING
+  SUCCESS
+  DENIED
+  FAILED
+}
+
+// -----------------------------------------------------------------------------
+// 1. Organizations & Identity (Multi-Tenant Core)
+// -----------------------------------------------------------------------------
+
+model Organization {
+  id           String             @id @default(uuid()) @db.Uuid
+  name         String
+  slug         String             @unique
+  status       OrganizationStatus @default(ACTIVE)
+  widgetKey    String             @unique @default(uuid()) @map("widget_key") @db.Uuid
+  widgetConfig Json               @default("{}") @map("widget_config")
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+
+  memberships        OrganizationMembership[]
+  invitations        OrganizationInvitation[]
+  customers          Customer[]
+  conversations      Conversation[]
+  tickets            Ticket[]
+  knowledgeDocuments KnowledgeDocument[]
+  documentChunks     DocumentChunk[]
+  aiConfiguration    AiConfiguration?
+  aiActions          AiAction[]
+  feedback           Feedback[]
+  auditLogs          AuditLog[]
+
+  @@map("organizations")
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  email        String     @unique
+  name         String?
+  passwordHash String     @map("password_hash")
+  status       UserStatus @default(ACTIVE)
+  isSuperAdmin Boolean    @default(false) @map("is_super_admin")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  memberships           OrganizationMembership[]
+  refreshTokens         RefreshToken[]
+  assignedConversations Conversation[]           @relation("AssignedAgentConversations")
+  assignedTickets       Ticket[]                 @relation("AssignedAgentTickets")
+  sentInvitations       OrganizationInvitation[] @relation("InvitedByUser")
+
+  @@map("users")
+}
+
+model OrganizationMembership {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  userId         String     @map("user_id") @db.Uuid
+  role           MemberRole @default(SUPPORT_AGENT)
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+  @@map("organization_memberships")
+}
+
+model OrganizationInvitation {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  email          String
+  role           MemberRole       @default(SUPPORT_AGENT)
+  token          String           @unique
+  status         InvitationStatus @default(PENDING)
+  invitedById    String?          @map("invited_by_id") @db.Uuid
+  expiresAt      DateTime         @map("expires_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User?        @relation("InvitedByUser", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, email])
+  @@map("organization_invitations")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// -----------------------------------------------------------------------------
+// 2. Customers, Conversations & Messages
+// -----------------------------------------------------------------------------
+
+model Customer {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  externalCustomerId String?  @map("external_customer_id")
+  name               String?
+  email              String?
+  isVerified         Boolean  @default(false) @map("is_verified")
+  metadata           Json     @default("{}")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+  tickets       Ticket[]
+
+  @@unique([organizationId, externalCustomerId])
+  @@index([organizationId, email])
+  @@map("customers")
+}
+
+model Conversation {
+  id              String             @id @default(uuid()) @db.Uuid
+  organizationId  String             @map("organization_id") @db.Uuid
+  customerId      String             @map("customer_id") @db.Uuid
+  status          ConversationStatus @default(OPEN)
+  channel         String             @default("web_widget")
+  assignedAgentId String?            @map("assigned_agent_id") @db.Uuid
+  aiSummary       String?            @map("ai_summary")
+  escalatedAt     DateTime?          @map("escalated_at")
+  closedAt        DateTime?          @map("closed_at")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  organization  Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer      Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignedAgent User?        @relation("AssignedAgentConversations", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+
+  messages  Message[]
+  tickets   Ticket[]
+  aiActions AiAction[]
+  feedback  Feedback[]
+
+  @@index([organizationId, status, updatedAt])
+  @@index([customerId])
+  @@map("conversations")
+}
+
+model Message {
+  id              String     @id @default(uuid()) @db.Uuid
+  conversationId  String     @map("conversation_id") @db.Uuid
+  senderType      SenderType @map("sender_type")
+  senderId        String?    @map("sender_id") @db.Uuid
+  content         String
+  metadata        Json       @default("{}")
+  clientMessageId String?    @map("client_message_id")
+  createdAt       DateTime   @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, clientMessageId])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+// -----------------------------------------------------------------------------
+// 3. Support Tickets
+// -----------------------------------------------------------------------------
+
+model Ticket {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  customerId      String         @map("customer_id") @db.Uuid
+  conversationId  String?        @map("conversation_id") @db.Uuid
+  status          TicketStatus   @default(OPEN)
+  priority        TicketPriority @default(MEDIUM)
+  subject         String
+  description     String?
+  assignedAgentId String?        @map("assigned_agent_id") @db.Uuid
+  resolvedAt      DateTime?      @map("resolved_at")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer      Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  conversation  Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  assignedAgent User?         @relation("AssignedAgentTickets", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, priority, createdAt])
+  @@index([conversationId])
+  @@map("tickets")
+}
+
+// -----------------------------------------------------------------------------
+// 4. Knowledge Base & RAG
+// -----------------------------------------------------------------------------
+
+model KnowledgeDocument {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @map("organization_id") @db.Uuid
+  title          String
+  fileName       String         @map("file_name")
+  storagePath    String         @map("storage_path")
+  mimeType       String         @map("mime_type")
+  fileSize       Int            @map("file_size")
+  status         DocumentStatus @default(PENDING)
+  version        Int            @default(1)
+  errorMessage   String?        @map("error_message")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  chunks       DocumentChunk[]
+
+  @@index([organizationId, status])
+  @@map("knowledge_documents")
+}
+
+model DocumentChunk {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  documentId     String   @map("document_id") @db.Uuid
+  chunkIndex     Int      @map("chunk_index")
+  chunkText      String   @map("chunk_text")
+  // NOTE: pgvector is not yet installed on the local PostgreSQL 18 instance.
+  // Using Float[] (DOUBLE PRECISION[]) for immediate compatibility; migrate to
+  // Unsupported("vector(1536)") + HNSW/IVFFlat index once pgvector is enabled.
+  embedding      Float[]
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  document     KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, documentId])
+  @@map("document_chunks")
+}
+
+// -----------------------------------------------------------------------------
+// 5. AI Configuration, Tool Actions, Feedback & Audit Logs
+// -----------------------------------------------------------------------------
+
+model AiConfiguration {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @unique @map("organization_id") @db.Uuid
+  assistantName      String   @default("Support Assistant") @map("assistant_name")
+  systemInstructions String?  @map("system_instructions")
+  greetingMessage    String   @default("Hi! How can I help you today?") @map("greeting_message")
+  modelName          String   @default("gpt-4o-mini") @map("model_name")
+  temperature        Float    @default(0.2)
+  escalationEnabled  Boolean  @default(true) @map("escalation_enabled")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("ai_configurations")
+}
+
+model AiAction {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @map("organization_id") @db.Uuid
+  conversationId String         @map("conversation_id") @db.Uuid
+  toolName       String         @map("tool_name")
+  arguments      Json           @default("{}")
+  result         Json?
+  status         AiActionStatus @default(PENDING)
+  idempotencyKey String?        @unique @map("idempotency_key")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, conversationId])
+  @@map("ai_actions")
+}
+
+model Feedback {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  rating         Int
+  comment        String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, conversationId])
+  @@map("feedback")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String?  @map("organization_id") @db.Uuid
+  actorId        String?  @map("actor_id") @db.Uuid
+  actorType      String   @map("actor_type")
+  action         String
+  resourceType   String   @map("resource_type")
+  resourceId     String?  @map("resource_id") @db.Uuid
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@index([resourceType, resourceId])
+  @@map("audit_logs")
+}
