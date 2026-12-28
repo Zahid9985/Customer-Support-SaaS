@@ -1,0 +1,249 @@
+const prisma = require('../../config/prisma');
+const { AppError } = require('../../middleware/errorHandler');
+const { generateChatCompletion } = require('../../ai/providers');
+
+const HISTORY_LIMIT = 20;
+
+async function resolveCustomerForOrg(organizationId, input) {
+  if (input.customer_id) {
+    const existing = await prisma.customer.findFirst({
+      where: { id: input.customer_id, organizationId },
+    });
+    if (!existing) {
+      throw new AppError(404, 'CUSTOMER_NOT_FOUND', 'Customer not found in this organization.');
+    }
+    return existing;
+  }
+
+  if (input.external_customer_id) {
+    const existing = await prisma.customer.findUnique({
+      where: {
+        organizationId_externalCustomerId: {
+          organizationId,
+          externalCustomerId: input.external_customer_id,
+        },
+      },
+    });
+    if (existing) {
+      return existing;
+    }
+  }
+
+  return prisma.customer.create({
+    data: {
+      organizationId,
+      externalCustomerId: input.external_customer_id || null,
+      name: input.customer_name || null,
+      email: input.customer_email ? input.customer_email.toLowerCase() : null,
+      isVerified: Boolean(input.external_customer_id),
+    },
+  });
+}
+
+async function createConversation({ organizationId, input }) {
+  const customer = await resolveCustomerForOrg(organizationId, input);
+
+  const conversation = await prisma.conversation.create({
+    data: {
+      organizationId,
+      customerId: customer.id,
+      channel: input.channel || 'web_widget',
+      status: 'OPEN',
+    },
+    include: {
+      customer: {
+        select: {
+          id: true,
+          externalCustomerId: true,
+          name: true,
+          email: true,
+          isVerified: true,
+        },
+      },
+    },
+  });
+
+  return conversation;
+}
+
+async function listConversations({ organizationId, status, limit = 20, offset = 0 }) {
+  const where = {
+    organizationId,
+    ...(status ? { status } : {}),
+  };
+
+  const [items, total] = await Promise.all([
+    prisma.conversation.findMany({
+      where,
+      orderBy: { updatedAt: 'desc' },
+      take: limit,
+      skip: offset,
+      include: {
+        customer: {
+          select: { id: true, name: true, email: true, externalCustomerId: true },
+        },
+      },
+    }),
+    prisma.conversation.count({ where }),
+  ]);
+
+  return { items, total, limit, offset };
+}
+
+async function getTenantConversationOrThrow(organizationId, conversationId) {
+  const conversation = await prisma.conversation.findFirst({
+    where: {
+      id: conversationId,
+      organizationId,
+    },
+    include: {
+      customer: {
+        select: { id: true, name: true, email: true, externalCustomerId: true },
+      },
+    },
+  });
+
+  if (!conversation) {
+    throw new AppError(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found.');
+  }
+
+  return conversation;
+}
+
+async function listMessages({ organizationId, conversationId, limit = 50, offset = 0 }) {
+  await getTenantConversationOrThrow(organizationId, conversationId);
+
+  const [items, total] = await Promise.all([
+    prisma.message.findMany({
+      where: { conversationId },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+      skip: offset,
+    }),
+    prisma.message.count({ where: { conversationId } }),
+  ]);
+
+  return { items, total, limit, offset };
+}
+
+function buildPromptMessages({ aiConfig, history }) {
+  const assistantName = aiConfig?.assistantName || 'Support Assistant';
+  const customInstructions = aiConfig?.systemInstructions
+    ? `\nOrganization instructions: ${aiConfig.systemInstructions}`
+    : '';
+
+  const systemPrompt =
+    `You are ${assistantName}, a helpful, concise customer support assistant. ` +
+    `Answer clearly and accurately. If you do not have enough information or the user requests human help, suggest escalating to a human support agent.` +
+    customInstructions;
+
+  const chatMessages = [{ role: 'system', content: systemPrompt }];
+
+  for (const msg of history) {
+    if (msg.senderType === 'CUSTOMER') {
+      chatMessages.push({ role: 'user', content: msg.content });
+    } else if (msg.senderType === 'ASSISTANT' || msg.senderType === 'AGENT') {
+      chatMessages.push({ role: 'assistant', content: msg.content });
+    }
+  }
+
+  return chatMessages;
+}
+
+async function sendMessage({ organizationId, conversationId, userId, content, clientMessageId, senderType = 'CUSTOMER' }) {
+  const conversation = await getTenantConversationOrThrow(organizationId, conversationId);
+
+  if (clientMessageId) {
+    const existing = await prisma.message.findUnique({
+      where: {
+        conversationId_clientMessageId: {
+          conversationId,
+          clientMessageId,
+        },
+      },
+    });
+    if (existing) {
+      return {
+        user_message: existing,
+        message: null,
+        deduplicated: true,
+        handoff_required: conversation.status === 'ESCALATED',
+      };
+    }
+  }
+
+  const userMessage = await prisma.message.create({
+    data: {
+      conversationId,
+      senderType,
+      senderId: senderType === 'AGENT' ? userId : conversation.customerId,
+      content: content.trim(),
+      clientMessageId: clientMessageId || null,
+    },
+  });
+
+  // If a human agent sent the message, do not trigger an AI reply.
+  if (senderType !== 'CUSTOMER') {
+    await prisma.conversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+    });
+
+    return {
+      user_message: userMessage,
+      message: null,
+      handoff_required: conversation.status === 'ESCALATED',
+    };
+  }
+
+  const [aiConfig, recentMessages] = await Promise.all([
+    prisma.aiConfiguration.findUnique({ where: { organizationId } }),
+    prisma.message.findMany({
+      where: { conversationId },
+      orderBy: { createdAt: 'desc' },
+      take: HISTORY_LIMIT,
+    }),
+  ]);
+
+  const orderedHistory = recentMessages.reverse();
+  const promptMessages = buildPromptMessages({ aiConfig, history: orderedHistory });
+
+  const llmResult = await generateChatCompletion({
+    messages: promptMessages,
+    model: aiConfig?.modelName,
+    temperature: aiConfig?.temperature ?? 0.2,
+  });
+
+  const assistantMessage = await prisma.message.create({
+    data: {
+      conversationId,
+      senderType: 'ASSISTANT',
+      content: llmResult.content,
+      metadata: {
+        provider: llmResult.provider,
+        model: llmResult.model,
+        usage: llmResult.usage,
+      },
+    },
+  });
+
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { updatedAt: new Date() },
+  });
+
+  return {
+    user_message: userMessage,
+    message: assistantMessage,
+    sources: [],
+    handoff_required: false,
+  };
+}
+
+module.exports = {
+  createConversation,
+  listConversations,
+  getTenantConversationOrThrow,
+  listMessages,
+  sendMessage,
+};

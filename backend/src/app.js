@@ -6,6 +6,9 @@ const env = require('./config/env');
 const prisma = require('./config/prisma');
 const requestIdMiddleware = require('./middleware/requestId');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+const authRoutes = require('./modules/auth/auth.routes');
+const organizationRoutes = require('./modules/organizations/organizations.routes');
+const conversationRoutes = require('./modules/conversations/conversations.routes');
 
 const app = express();
 
@@ -45,6 +48,10 @@ apiV1.get('/', (req, res) => {
     status: 'ready',
   });
 });
+
+apiV1.use('/auth', authRoutes);
+apiV1.use('/organizations', organizationRoutes);
+apiV1.use('/conversations', conversationRoutes);
 
 app.use('/api/v1', apiV1);
 
