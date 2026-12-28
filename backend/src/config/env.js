@@ -12,10 +12,11 @@ const env = {
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET || 'dev-jwt-refresh-secret',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '15m',
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
-  llmProvider: process.env.LLM_PROVIDER || 'openai',
+  llmProvider: process.env.LLM_PROVIDER || 'gemini',
+  geminiApiKey: process.env.GEMINI_API_KEY || '',
   openaiApiKey: process.env.OPENAI_API_KEY || '',
-  defaultLlmModel: process.env.DEFAULT_LLM_MODEL || 'gpt-4o-mini',
-  embeddingModel: process.env.EMBEDDING_MODEL || 'text-embedding-3-small',
+  defaultLlmModel: process.env.DEFAULT_LLM_MODEL || 'gemini-3.5-flash-lite',
+  embeddingModel: process.env.EMBEDDING_MODEL || 'text-embedding-004',
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
   widgetAllowedOrigins: (process.env.WIDGET_ALLOWED_ORIGINS || 'http://localhost:5173')
     .split(',')
