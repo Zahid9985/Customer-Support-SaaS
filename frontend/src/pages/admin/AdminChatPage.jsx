@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react';
-import { LogOut, MessageSquarePlus, MessagesSquare } from 'lucide-react';
+import {
+  BarChart3,
+  Bot,
+  BookOpen,
+  LogOut,
+  MessageSquare,
+  MessageSquarePlus,
+  RefreshCw,
+  Settings,
+  Sparkles,
+  MoreVertical,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { conversationApi } from '../../services/api';
 import ChatWidget from '../../components/chat/ChatWidget';
@@ -56,6 +67,20 @@ export default function AdminChatPage() {
       setError(err.message);
       return null;
     }
+
+    async function handleRefresh() {
+      setError('');
+      await loadConversations();
+    }
+
+    async function handleEndChat() {
+      if (!activeConversationId) return;
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === activeConversationId ? { ...conv, status: 'CLOSED' } : conv
+        )
+      );
+    }
   }
 
   async function handleSendMessage(text) {
@@ -97,165 +122,112 @@ export default function AdminChatPage() {
   }
 
   return (
-    <div style={styles.page}>
-      <header style={styles.topbar}>
-        <div>
-          <span style={styles.brand}>IntelliSupport AI</span>
-          <span style={styles.orgBadge}>
-            {organization?.name} ({organization?.slug})
-          </span>
+    <div className="dashboard-shell">
+      <aside className="app-rail">
+        <div className="app-brand">
+          <div className="brand-mark"><Sparkles size={28} /></div>
+          <span>IntelliSupport AI</span>
         </div>
 
-        <div style={styles.userArea}>
-          <span style={styles.userInfo}>
-            {user?.email} • {user?.role}
-          </span>
-          <button onClick={logout} style={styles.logoutBtn}>
-            <LogOut size={15} />
-            Logout
+        <nav className="rail-nav" aria-label="Main navigation">
+          <button className="rail-nav-item active" type="button">
+            <MessageSquare size={19} />
+            <span>Chat</span>
           </button>
+          <button className="rail-nav-item" type="button">
+            <BookOpen size={19} />
+            <span>Knowledge Base</span>
+          </button>
+          <button className="rail-nav-item" type="button">
+            <BarChart3 size={19} />
+            <span>Analytics</span>
+          </button>
+          <button className="rail-nav-item" type="button">
+            <Settings size={19} />
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        <div className="rail-footer">
+          <Sparkles size={18} />
+          <div>
+            <strong>Smarter Support.</strong>
+            <span>Better Assistance.</span>
+          </div>
         </div>
-      </header>
 
-      <main style={styles.main}>
-        <aside style={styles.sidebar}>
-          <button onClick={handleNewConversation} style={styles.newChatBtn}>
-            <MessageSquarePlus size={16} />
-            New Test Chat
+        <button className="rail-profile" onClick={logout} type="button" title="Logout">
+          <div className="rail-avatar">{(user?.name || user?.email || 'A').charAt(0).toUpperCase()}</div>
+          <div className="rail-profile-copy">
+            <strong>{user?.name || 'Support Agent'}</strong>
+            <span>{user?.role || 'Admin'}</span>
+          </div>
+          <LogOut size={16} />
+        </button>
+      </aside>
+
+      <main className="dashboard-main">
+        <aside className="conversation-panel">
+          <div className="conversation-heading">
+            <h1>Conversations</h1>
+            <button type="button" onClick={handleRefresh} aria-label="Refresh conversations" title="Refresh">
+              <RefreshCw size={18} />
+            </button>
+          </div>
+
+          <button className="new-chat-button" type="button" onClick={handleNewConversation}>
+            <MessageSquarePlus size={18} />
+            New Chat
           </button>
 
-          <div style={styles.listHeader}>Conversations ({conversations.length})</div>
-
-          <div style={styles.convList}>
+          <div className="conversation-list">
             {conversations.length === 0 && (
-              <div style={styles.emptyList}>No conversations yet. Click "New Test Chat" or send a message.</div>
+              <div className="conversation-empty">
+                No conversations yet.
+                <span>Create a new chat to begin.</span>
+              </div>
             )}
             {conversations.map((conv) => {
               const active = conv.id === activeConversationId;
               return (
                 <button
                   key={conv.id}
+                  type="button"
                   onClick={() => setActiveConversationId(conv.id)}
-                  style={{
-                    ...styles.convItem,
-                    ...(active ? styles.convItemActive : {}),
-                  }}
+                  className={`conversation-item ${active ? 'active' : ''}`}
                 >
-                  <MessagesSquare size={15} />
-                  <div style={styles.convMeta}>
-                    <div style={styles.convTitle}>{conv.customer?.name || 'Customer Session'}</div>
-                    <div style={styles.convSub}>
-                      {conv.status} • {new Date(conv.updatedAt).toLocaleDateString()}
-                    </div>
-                  </div>
+                  <span className="conversation-avatar"><Bot size={20} /></span>
+                  <span className="conversation-copy">
+                    <strong>{conv.customer?.name || 'Test Customer'}</strong>
+                    <small>
+                      <i className={conv.status === 'CLOSED' ? 'status-dot closed' : 'status-dot'} />
+                      {conv.status === 'CLOSED' ? 'Closed' : 'Open'}
+                      {' · '}
+                      {new Date(conv.updatedAt).toLocaleDateString()}
+                    </small>
+                  </span>
+                  <MoreVertical size={16} className="conversation-menu" />
                 </button>
               );
             })}
           </div>
         </aside>
 
-        <section style={styles.chatArea}>
+        <section className="chat-panel">
           <ChatWidget
+            assistantName={organization?.ai_configuration?.assistant_name || 'Support Assistant'}
+            greetingMessage={organization?.ai_configuration?.greeting_message || 'Hi! How can I help you today?'}
             messages={messages}
             sending={sending}
             error={error}
             onSendMessage={handleSendMessage}
+            onEndChat={handleEndChat}
+            conversationStatus={
+              conversations.find((conv) => conv.id === activeConversationId)?.status || 'OPEN'
+            }
           />
         </section>
       </main>
     </div>
   );
 }
-
-const styles = {
-  page: { minHeight: '100vh', display: 'flex', flexDirection: 'column' },
-  topbar: {
-    height: '60px',
-    padding: '0 24px',
-    background: 'var(--surface)',
-    borderBottom: '1px solid var(--border)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  brand: { fontWeight: 700, fontSize: '17px', marginRight: '12px' },
-  orgBadge: {
-    fontSize: '12px',
-    padding: '4px 10px',
-    borderRadius: '999px',
-    background: '#eff6ff',
-    color: 'var(--primary)',
-    fontWeight: 500,
-  },
-  userArea: { display: 'flex', alignItems: 'center', gap: '14px' },
-  userInfo: { fontSize: '13px', color: 'var(--text-muted)' },
-  logoutBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '6px',
-    padding: '7px 12px',
-    borderRadius: '8px',
-    border: '1px solid var(--border)',
-    background: '#fff',
-    fontSize: '13px',
-  },
-  main: {
-    flex: 1,
-    display: 'grid',
-    gridTemplateColumns: '280px 1fr',
-    gap: '20px',
-    padding: '20px 24px',
-    maxWidth: '1200px',
-    width: '100%',
-    margin: '0 auto',
-  },
-  sidebar: {
-    background: 'var(--surface)',
-    border: '1px solid var(--border)',
-    borderRadius: '12px',
-    padding: '14px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '12px',
-  },
-  newChatBtn: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: '8px',
-    padding: '10px',
-    borderRadius: '8px',
-    border: 'none',
-    background: 'var(--primary)',
-    color: '#fff',
-    fontWeight: 600,
-    fontSize: '13px',
-  },
-  listHeader: {
-    fontSize: '12px',
-    fontWeight: 600,
-    color: 'var(--text-muted)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.04em',
-  },
-  convList: { display: 'flex', flexDirection: 'column', gap: '6px', overflowY: 'auto' },
-  emptyList: { fontSize: '13px', color: 'var(--text-muted)', padding: '8px 0' },
-  convItem: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '10px',
-    padding: '10px',
-    borderRadius: '8px',
-    border: '1px solid transparent',
-    background: 'transparent',
-    textAlign: 'left',
-  },
-  convItemActive: {
-    background: '#eff6ff',
-    borderColor: '#bfdbfe',
-  },
-  convMeta: { overflow: 'hidden' },
-  convTitle: { fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-  convSub: { fontSize: '11px', color: 'var(--text-muted)' },
-  chatArea: { display: 'flex', flexDirection: 'column' },
-};

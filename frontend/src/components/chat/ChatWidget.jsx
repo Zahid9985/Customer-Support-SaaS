@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, Send, User } from 'lucide-react';
+import { Bot, Copy, Expand, LogOut, Paperclip, Send, Smile, User } from 'lucide-react';
 
 export default function ChatWidget({
   assistantName = 'Support Assistant',
@@ -8,6 +8,8 @@ export default function ChatWidget({
   sending,
   error,
   onSendMessage,
+  onEndChat,
+  conversationStatus = 'OPEN',
 }) {
   const [input, setInput] = useState('');
   const endRef = useRef(null);
@@ -24,74 +26,97 @@ export default function ChatWidget({
     await onSendMessage(trimmed);
   }
 
+  async function handleCopy() {
+    const transcript = messages
+      .map((message) => `${message.senderType === 'CUSTOMER' ? 'Customer' : assistantName}: ${message.content}`)
+      .join('\n');
+    if (transcript) await navigator.clipboard?.writeText(transcript);
+  }
+
+  function handleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.querySelector('.chat-panel')?.requestFullscreen?.();
+    } else {
+      document.exitFullscreen?.();
+    }
+  }
+
   return (
-    <div style={styles.widget}>
-      <div style={styles.header}>
-        <div style={styles.headerIcon}>
-          <Bot size={18} color="#fff" />
+    <div className="chat-widget">
+      <div className="chat-header">
+        <div className="assistant-heading">
+          <div className="assistant-avatar"><Bot size={23} /></div>
+          <div>
+            <h2>{assistantName}</h2>
+            <p><span /> Online • Powered by IntelliSupport AI</p>
+          </div>
         </div>
-        <div>
-          <div style={styles.headerTitle}>{assistantName}</div>
-          <div style={styles.headerStatus}>Online • Powered by IntelliSupport AI</div>
+        <div className="chat-actions">
+          <button type="button" onClick={handleCopy} title="Copy conversation" aria-label="Copy conversation">
+            <Copy size={18} />
+          </button>
+          <button type="button" onClick={handleFullscreen} title="Toggle fullscreen" aria-label="Toggle fullscreen">
+            <Expand size={18} />
+          </button>
+          <button
+            type="button"
+            className="end-chat-button"
+            onClick={onEndChat}
+            disabled={conversationStatus === 'CLOSED'}
+          >
+            <LogOut size={16} />
+            {conversationStatus === 'CLOSED' ? 'Chat Ended' : 'End Chat'}
+          </button>
         </div>
       </div>
 
-      <div style={styles.messages}>
+      <div className="chat-messages">
         {messages.length === 0 && (
-          <div style={{ ...styles.row, justifyContent: 'flex-start' }}>
-            <div style={styles.avatarBot}>
-              <Bot size={14} color="#2563eb" />
+          <div className="message-row assistant-row">
+            <div className="message-avatar assistant"><Bot size={17} /></div>
+            <div className="message-stack">
+              <div className="message-bubble assistant-bubble">{greetingMessage}</div>
+              <time>Just now</time>
             </div>
-            <div style={{ ...styles.bubble, ...styles.bubbleBot }}>{greetingMessage}</div>
           </div>
         )}
 
         {messages.map((msg) => {
           const isCustomer = msg.senderType === 'CUSTOMER';
           return (
-            <div
-              key={msg.id}
-              style={{
-                ...styles.row,
-                justifyContent: isCustomer ? 'flex-end' : 'flex-start',
-              }}
-            >
+            <div key={msg.id} className={`message-row ${isCustomer ? 'customer-row' : 'assistant-row'}`}>
               {!isCustomer && (
-                <div style={styles.avatarBot}>
-                  <Bot size={14} color="#2563eb" />
-                </div>
+                <div className="message-avatar assistant"><Bot size={17} /></div>
               )}
 
-              <div
-                style={{
-                  ...styles.bubble,
-                  ...(isCustomer ? styles.bubbleUser : styles.bubbleBot),
-                }}
-              >
-                <div style={styles.content}>{msg.content}</div>
+              <div className="message-stack">
+                <div className={`message-bubble ${isCustomer ? 'customer-bubble' : 'assistant-bubble'}`}>
+                  {msg.content}
+                </div>
                 {!isCustomer && Array.isArray(msg.metadata?.sources) && msg.metadata.sources.length > 0 && (
-                  <div style={styles.sourcesWrap}>
-                    <span style={styles.sourcesLabel}>Sources:</span>
+                  <div className="message-sources">
+                    <span>Sources:</span>
                     {msg.metadata.sources.map((src, idx) => (
-                      <span key={`${src.document_id}-${src.page || idx}`} style={styles.sourcePill}>
+                      <span key={`${src.document_id}-${src.page || idx}`}>
                         {src.title}
                         {src.page ? ` (p. ${src.page})` : ''}
                       </span>
                     ))}
                   </div>
                 )}
-                <div style={styles.meta}>
+                <time className={isCustomer ? 'customer-time' : ''}>
                   {new Date(msg.createdAt).toLocaleTimeString([], {
                     hour: '2-digit',
                     minute: '2-digit',
                   })}
                   {msg.metadata?.model ? ` • ${msg.metadata.model}` : ''}
-                </div>
+                  {isCustomer ? '  ✓✓' : ''}
+                </time>
               </div>
 
               {isCustomer && (
-                <div style={styles.avatarUser}>
-                  <User size={14} color="#fff" />
+                <div className="message-avatar customer">
+                  <User size={17} />
                 </div>
               )}
             </div>
@@ -99,12 +124,10 @@ export default function ChatWidget({
         })}
 
         {sending && (
-          <div style={{ ...styles.row, justifyContent: 'flex-start' }}>
-            <div style={styles.avatarBot}>
-              <Bot size={14} color="#2563eb" />
-            </div>
-            <div style={{ ...styles.bubble, ...styles.bubbleBot, color: 'var(--text-muted)' }}>
-              Thinking...
+          <div className="message-row assistant-row">
+            <div className="message-avatar assistant"><Bot size={17} /></div>
+            <div className="message-stack">
+              <div className="typing-bubble"><i /><i /><i /></div>
             </div>
           </div>
         )}
@@ -112,156 +135,26 @@ export default function ChatWidget({
         <div ref={endRef} />
       </div>
 
-      {error && <div style={styles.error}>{error}</div>}
+      {error && <div className="chat-error">{error}</div>}
 
-      <form onSubmit={handleSubmit} style={styles.inputBar}>
+      <form onSubmit={handleSubmit} className="chat-input-bar">
+        <button type="button" className="input-tool" title="Attach file" aria-label="Attach file">
+          <Paperclip size={20} />
+        </button>
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder="Type your message..."
           disabled={sending}
-          style={styles.input}
         />
-        <button type="submit" disabled={sending || !input.trim()} style={styles.sendBtn}>
-          <Send size={16} />
+        <button type="button" className="input-tool emoji-tool" title="Emoji" aria-label="Emoji">
+          <Smile size={20} />
+        </button>
+        <button type="submit" className="send-button" disabled={sending || !input.trim()} aria-label="Send message">
+          <Send size={20} />
         </button>
       </form>
     </div>
   );
 }
-
-const styles = {
-  widget: {
-    display: 'flex',
-    flexDirection: 'column',
-    height: '100%',
-    minHeight: '520px',
-    maxHeight: '680px',
-    background: 'var(--surface)',
-    border: '1px solid var(--border)',
-    borderRadius: '14px',
-    overflow: 'hidden',
-    boxShadow: '0 8px 24px rgba(15, 23, 42, 0.06)',
-  },
-  header: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '12px',
-    padding: '14px 18px',
-    background: '#0f172a',
-    color: '#fff',
-  },
-  headerIcon: {
-    width: '34px',
-    height: '34px',
-    borderRadius: '50%',
-    background: 'var(--primary)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitle: { fontSize: '15px', fontWeight: 600 },
-  headerStatus: { fontSize: '12px', color: '#94a3b8' },
-  messages: {
-    flex: 1,
-    overflowY: 'auto',
-    padding: '18px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '12px',
-    background: '#f8fafc',
-  },
-  row: { display: 'flex', alignItems: 'flex-end', gap: '8px' },
-  avatarBot: {
-    width: '26px',
-    height: '26px',
-    borderRadius: '50%',
-    background: '#dbeafe',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  avatarUser: {
-    width: '26px',
-    height: '26px',
-    borderRadius: '50%',
-    background: 'var(--primary)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  bubble: {
-    maxWidth: '75%',
-    padding: '10px 14px',
-    borderRadius: '12px',
-    fontSize: '14px',
-    lineHeight: 1.45,
-    whiteSpace: 'pre-wrap',
-  },
-  bubbleBot: {
-    background: '#ffffff',
-    border: '1px solid var(--border)',
-    color: 'var(--text)',
-    borderBottomLeftRadius: '4px',
-  },
-  bubbleUser: {
-    background: 'var(--primary)',
-    color: '#ffffff',
-    borderBottomRightRadius: '4px',
-  },
-  content: { wordBreak: 'break-word' },
-  sourcesWrap: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '6px',
-    marginTop: '8px',
-    paddingTop: '8px',
-    borderTop: '1px solid var(--border)',
-  },
-  sourcesLabel: { fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' },
-  sourcePill: {
-    fontSize: '11px',
-    padding: '2px 8px',
-    borderRadius: '999px',
-    background: '#eff6ff',
-    color: 'var(--primary)',
-    border: '1px solid #bfdbfe',
-  },
-  meta: { fontSize: '11px', opacity: 0.72, marginTop: '4px' },
-  error: {
-    padding: '8px 14px',
-    background: '#fef2f2',
-    color: 'var(--danger)',
-    fontSize: '13px',
-    borderTop: '1px solid #fecaca',
-  },
-  inputBar: {
-    display: 'flex',
-    gap: '8px',
-    padding: '12px 14px',
-    borderTop: '1px solid var(--border)',
-    background: '#fff',
-  },
-  input: {
-    flex: 1,
-    padding: '10px 12px',
-    borderRadius: '8px',
-    border: '1px solid var(--border)',
-    fontSize: '14px',
-    outline: 'none',
-  },
-  sendBtn: {
-    padding: '0 14px',
-    borderRadius: '8px',
-    border: 'none',
-    background: 'var(--primary)',
-    color: '#fff',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-};
