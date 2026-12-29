@@ -11,13 +11,40 @@ function resolveGeminiModel(requestedModel) {
   return requestedModel;
 }
 
-function toGeminiPayload(messages, temperature) {
+function toGeminiPayload(messages, temperature, tools) {
   const systemParts = [];
   const contents = [];
 
   for (const msg of messages) {
     if (msg.role === 'system') {
       systemParts.push({ text: msg.content });
+    } else if (msg.role === 'assistant' && Array.isArray(msg.rawModelParts) && msg.rawModelParts.length > 0) {
+      contents.push({
+        role: 'model',
+        parts: msg.rawModelParts,
+      });
+    } else if (msg.role === 'assistant' && Array.isArray(msg.toolCalls) && msg.toolCalls.length > 0) {
+      contents.push({
+        role: 'model',
+        parts: msg.toolCalls.map((tc) => ({
+          functionCall: {
+            name: tc.name,
+            args: tc.args || {},
+          },
+        })),
+      });
+    } else if (msg.role === 'tool') {
+      contents.push({
+        role: 'user',
+        parts: [
+          {
+            functionResponse: {
+              name: msg.name,
+              response: msg.content && typeof msg.content === 'object' ? msg.content : { result: msg.content },
+            },
+          },
+        ],
+      });
     } else {
       contents.push({
         role: msg.role === 'assistant' ? 'model' : 'user',
@@ -37,10 +64,14 @@ function toGeminiPayload(messages, temperature) {
     payload.systemInstruction = { parts: systemParts };
   }
 
+  if (Array.isArray(tools) && tools.length > 0) {
+    payload.tools = [{ functionDeclarations: tools }];
+  }
+
   return payload;
 }
 
-async function generateChatCompletion({ messages, model, temperature = 0.2 }) {
+async function generateChatCompletion({ messages, model, temperature = 0.2, tools = [] }) {
   if (!env.geminiApiKey) {
     throw new AppError(500, 'LLM_NOT_CONFIGURED', 'Gemini API key is not configured.');
   }
@@ -56,7 +87,7 @@ async function generateChatCompletion({ messages, model, temperature = 0.2 }) {
         'Content-Type': 'application/json',
         'x-goog-api-key': env.geminiApiKey,
       },
-      body: JSON.stringify(toGeminiPayload(messages, temperature)),
+      body: JSON.stringify(toGeminiPayload(messages, temperature, tools)),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (err) {
@@ -76,12 +107,23 @@ async function generateChatCompletion({ messages, model, temperature = 0.2 }) {
   }
 
   const parts = data?.candidates?.[0]?.content?.parts || [];
-  const content = parts
-    .map((p) => p.text || '')
-    .join('')
-    .trim();
+  const toolCalls = [];
+  const textChunks = [];
 
-  if (!content) {
+  for (const part of parts) {
+    if (part.functionCall) {
+      toolCalls.push({
+        name: part.functionCall.name,
+        args: part.functionCall.args || {},
+      });
+    } else if (part.text) {
+      textChunks.push(part.text);
+    }
+  }
+
+  const content = textChunks.join('').trim();
+
+  if (!content && toolCalls.length === 0) {
     throw new AppError(502, 'LLM_EMPTY_RESPONSE', 'Gemini API returned an empty response.');
   }
 
@@ -91,6 +133,8 @@ async function generateChatCompletion({ messages, model, temperature = 0.2 }) {
     provider: 'gemini',
     model: resolvedModel,
     content,
+    toolCalls,
+    rawModelParts: parts,
     usage: {
       promptTokens: usageMeta.promptTokenCount ?? 0,
       completionTokens: usageMeta.candidatesTokenCount ?? 0,

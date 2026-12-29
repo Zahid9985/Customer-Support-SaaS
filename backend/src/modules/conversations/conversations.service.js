@@ -1,6 +1,6 @@
 const prisma = require('../../config/prisma');
 const { AppError } = require('../../middleware/errorHandler');
-const { generateChatCompletion } = require('../../ai/providers');
+const { runOrchestrator } = require('../../ai/orchestration/orchestrator');
 const { retrieveRelevantChunks, formatSourceCitations } = require('../../rag/retrieval/retrieveChunks');
 
 const HISTORY_LIMIT = 20;
@@ -99,7 +99,7 @@ async function getTenantConversationOrThrow(organizationId, conversationId) {
     },
     include: {
       customer: {
-        select: { id: true, name: true, email: true, externalCustomerId: true },
+        select: { id: true, name: true, email: true, externalCustomerId: true, isVerified: true },
       },
     },
   });
@@ -151,6 +151,7 @@ function buildPromptMessages({ aiConfig, history, retrievedChunks = [] }) {
   } else {
     evidenceBlock =
       `\n\nGROUNDING RULES:\n` +
+      `- If the customer asks about an order status or wants to open a support ticket, use the provided tools (get_order_status, create_support_ticket).\n` +
       `- No company knowledge base passages matched this question.\n` +
       `- Do NOT invent or guess company policies, pricing, or guarantees. Ask a clarifying question or offer to escalate to a human support agent.`;
   }
@@ -240,10 +241,16 @@ async function sendMessage({ organizationId, conversationId, userId, content, cl
     retrievedChunks,
   });
 
-  const llmResult = await generateChatCompletion({
+  const llmResult = await runOrchestrator({
     messages: promptMessages,
     model: aiConfig?.modelName,
     temperature: aiConfig?.temperature ?? 0.2,
+    context: {
+      organizationId,
+      conversationId,
+      customerId: conversation.customerId,
+      customer: conversation.customer,
+    },
   });
 
   const sources = formatSourceCitations(retrievedChunks);
@@ -258,6 +265,7 @@ async function sendMessage({ organizationId, conversationId, userId, content, cl
         model: llmResult.model,
         usage: llmResult.usage,
         sources,
+        executed_tools: llmResult.executedTools,
       },
     },
   });
@@ -271,6 +279,7 @@ async function sendMessage({ organizationId, conversationId, userId, content, cl
     user_message: userMessage,
     message: assistantMessage,
     sources,
+    executed_tools: llmResult.executedTools,
     handoff_required: false,
   };
 }
