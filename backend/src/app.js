@@ -9,6 +9,7 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const authRoutes = require('./modules/auth/auth.routes');
 const organizationRoutes = require('./modules/organizations/organizations.routes');
 const conversationRoutes = require('./modules/conversations/conversations.routes');
+const knowledgeRoutes = require('./modules/knowledge/knowledge.routes');
 
 const app = express();
 
@@ -52,6 +53,7 @@ apiV1.get('/', (req, res) => {
 apiV1.use('/auth', authRoutes);
 apiV1.use('/organizations', organizationRoutes);
 apiV1.use('/conversations', conversationRoutes);
+apiV1.use('/knowledge', knowledgeRoutes);
 
 app.use('/api/v1', apiV1);
 
