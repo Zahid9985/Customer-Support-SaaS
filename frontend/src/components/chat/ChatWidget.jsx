@@ -69,6 +69,17 @@ export default function ChatWidget({
                 }}
               >
                 <div style={styles.content}>{msg.content}</div>
+                {!isCustomer && Array.isArray(msg.metadata?.sources) && msg.metadata.sources.length > 0 && (
+                  <div style={styles.sourcesWrap}>
+                    <span style={styles.sourcesLabel}>Sources:</span>
+                    {msg.metadata.sources.map((src, idx) => (
+                      <span key={`${src.document_id}-${src.page || idx}`} style={styles.sourcePill}>
+                        {src.title}
+                        {src.page ? ` (p. ${src.page})` : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <div style={styles.meta}>
                   {new Date(msg.createdAt).toLocaleTimeString([], {
                     hour: '2-digit',
@@ -202,6 +213,24 @@ const styles = {
     borderBottomRightRadius: '4px',
   },
   content: { wordBreak: 'break-word' },
+  sourcesWrap: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: '6px',
+    marginTop: '8px',
+    paddingTop: '8px',
+    borderTop: '1px solid var(--border)',
+  },
+  sourcesLabel: { fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' },
+  sourcePill: {
+    fontSize: '11px',
+    padding: '2px 8px',
+    borderRadius: '999px',
+    background: '#eff6ff',
+    color: 'var(--primary)',
+    border: '1px solid #bfdbfe',
+  },
   meta: { fontSize: '11px', opacity: 0.72, marginTop: '4px' },
   error: {
     padding: '8px 14px',
