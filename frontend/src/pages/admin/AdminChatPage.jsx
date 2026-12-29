@@ -67,20 +67,20 @@ export default function AdminChatPage() {
       setError(err.message);
       return null;
     }
+  }
 
-    async function handleRefresh() {
-      setError('');
-      await loadConversations();
-    }
+  async function handleRefresh() {
+    setError('');
+    await loadConversations();
+  }
 
-    async function handleEndChat() {
-      if (!activeConversationId) return;
-      setConversations((prev) =>
-        prev.map((conv) =>
-          conv.id === activeConversationId ? { ...conv, status: 'CLOSED' } : conv
-        )
-      );
-    }
+  function handleEndChat() {
+    if (!activeConversationId) return;
+    setConversations((prev) =>
+      prev.map((conv) =>
+        conv.id === activeConversationId ? { ...conv, status: 'CLOSED' } : conv
+      )
+    );
   }
 
   async function handleSendMessage(text) {
