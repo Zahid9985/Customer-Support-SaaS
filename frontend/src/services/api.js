@@ -57,6 +57,8 @@ export const orgApi = {
 export const conversationApi = {
   list: () => apiRequest('/conversations'),
   create: (payload) => apiRequest('/conversations', { method: 'POST', body: payload }),
+  close: (conversationId) =>
+    apiRequest(`/conversations/${conversationId}/status`, { method: 'PATCH', body: { status: 'CLOSED' } }),
   listMessages: (conversationId) => apiRequest(`/conversations/${conversationId}/messages`),
   sendMessage: (conversationId, payload) =>
     apiRequest(`/conversations/${conversationId}/messages`, { method: 'POST', body: payload }),

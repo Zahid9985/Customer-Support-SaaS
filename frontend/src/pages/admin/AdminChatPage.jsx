@@ -74,17 +74,28 @@ export default function AdminChatPage() {
     await loadConversations();
   }
 
-  function handleEndChat() {
+  async function handleEndChat() {
     if (!activeConversationId) return;
-    setConversations((prev) =>
-      prev.map((conv) =>
-        conv.id === activeConversationId ? { ...conv, status: 'CLOSED' } : conv
-      )
-    );
+    setError('');
+    try {
+      const data = await conversationApi.close(activeConversationId);
+      setConversations((prev) =>
+        prev.map((conv) =>
+          conv.id === activeConversationId ? data.conversation : conv
+        )
+      );
+    } catch (err) {
+      setError(err.message);
+    }
   }
 
   async function handleSendMessage(text) {
     setError('');
+    const activeConversation = conversations.find((conv) => conv.id === activeConversationId);
+    if (activeConversation?.status === 'CLOSED') {
+      setError('This chat has ended and is read-only.');
+      return;
+    }
     setSending(true);
 
     try {

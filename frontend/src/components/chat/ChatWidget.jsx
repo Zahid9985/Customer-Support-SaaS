@@ -12,16 +12,22 @@ export default function ChatWidget({
   conversationStatus = 'OPEN',
 }) {
   const [input, setInput] = useState('');
-  const endRef = useRef(null);
+  const messagesRef = useRef(null);
+  const isReadOnly = conversationStatus === 'CLOSED';
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = messagesRef.current;
+    if (!container) return;
+    container.scrollTo({
+      top: container.scrollHeight,
+      behavior: 'smooth',
+    });
   }, [messages, sending]);
 
   async function handleSubmit(e) {
     e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || isReadOnly) return;
     setInput('');
     await onSendMessage(trimmed);
   }
@@ -70,7 +76,7 @@ export default function ChatWidget({
         </div>
       </div>
 
-      <div className="chat-messages">
+      <div ref={messagesRef} className="chat-messages">
         {messages.length === 0 && (
           <div className="message-row assistant-row">
             <div className="message-avatar assistant"><Bot size={17} /></div>
@@ -132,26 +138,25 @@ export default function ChatWidget({
           </div>
         )}
 
-        <div ref={endRef} />
       </div>
 
       {error && <div className="chat-error">{error}</div>}
 
       <form onSubmit={handleSubmit} className="chat-input-bar">
-        <button type="button" className="input-tool" title="Attach file" aria-label="Attach file">
+        <button type="button" className="input-tool" title="Attach file" aria-label="Attach file" disabled={isReadOnly}>
           <Paperclip size={20} />
         </button>
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Type your message..."
-          disabled={sending}
+          placeholder={isReadOnly ? 'This chat has ended. Read-only access.' : 'Type your message...'}
+          disabled={sending || isReadOnly}
         />
-        <button type="button" className="input-tool emoji-tool" title="Emoji" aria-label="Emoji">
+        <button type="button" className="input-tool emoji-tool" title="Emoji" aria-label="Emoji" disabled={isReadOnly}>
           <Smile size={20} />
         </button>
-        <button type="submit" className="send-button" disabled={sending || !input.trim()} aria-label="Send message">
+        <button type="submit" className="send-button" disabled={sending || isReadOnly || !input.trim()} aria-label="Send message">
           <Send size={20} />
         </button>
       </form>

@@ -31,6 +31,10 @@ const paginationQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).optional(),
 });
 
+const closeConversationSchema = z.object({
+  status: z.literal('CLOSED'),
+});
+
 const sendMessageSchema = z.object({
   content: z.string().min(1).max(4000),
   client_message_id: z.string().min(1).max(120).optional(),
@@ -88,6 +92,23 @@ router.get(
         offset: req.query.offset,
       });
       res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.patch(
+  '/:id/status',
+  validate(uuidParamSchema, 'params'),
+  validate(closeConversationSchema),
+  async (req, res, next) => {
+    try {
+      const conversation = await conversationsService.closeConversation({
+        organizationId: req.auth.organizationId,
+        conversationId: req.params.id,
+      });
+      res.json({ conversation });
     } catch (err) {
       next(err);
     }

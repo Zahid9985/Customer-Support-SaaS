@@ -127,6 +127,22 @@ async function listMessages({ organizationId, conversationId, limit = 50, offset
   return { items, total, limit, offset };
 }
 
+async function closeConversation({ organizationId, conversationId }) {
+  const conversation = await getTenantConversationOrThrow(organizationId, conversationId);
+  if (conversation.status === 'CLOSED') {
+    return conversation;
+  }
+
+  return prisma.conversation.update({
+    where: { id: conversation.id },
+    data: {
+      status: 'CLOSED',
+      closedAt: new Date(),
+      updatedAt: new Date(),
+    },
+  });
+}
+
 function buildPromptMessages({ aiConfig, history, retrievedChunks = [] }) {
   const assistantName = aiConfig?.assistantName || 'Support Assistant';
   const customInstructions = aiConfig?.systemInstructions
@@ -176,6 +192,10 @@ function buildPromptMessages({ aiConfig, history, retrievedChunks = [] }) {
 
 async function sendMessage({ organizationId, conversationId, userId, content, clientMessageId, senderType = 'CUSTOMER' }) {
   const conversation = await getTenantConversationOrThrow(organizationId, conversationId);
+
+  if (conversation.status === 'CLOSED') {
+    throw new AppError(409, 'CONVERSATION_CLOSED', 'This chat has ended and is read-only.');
+  }
 
   if (clientMessageId) {
     const existing = await prisma.message.findUnique({
@@ -289,5 +309,6 @@ module.exports = {
   listConversations,
   getTenantConversationOrThrow,
   listMessages,
+  closeConversation,
   sendMessage,
 };
